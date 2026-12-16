@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/binary"
     "errors"
+	"os"
 	)
 var errCorruptEntry = errors.New("entry is cut off or corrupted")
 
@@ -37,4 +38,55 @@ func decodeEntry(buf []byte) (byte, string, []byte, error) {
 	key := string(buf[headerSize : headerSize+keyLen])
 	value := buf[headerSize+keyLen : headerSize+keyLen+valLen]
 	return flag, key, value, nil
+}
+type Index map[string]int64
+
+type Log struct {
+    file  *os.File
+    size  int64
+    index Index
+}
+
+func (idx Index) Put(key string, offset int64) {
+    idx[key] = offset
+}
+
+func (idx Index) Get(key string) (int64, bool) {
+    offset, exists := idx[key]
+    return offset, exists
+}
+
+func OpenLog(path string) (*Log, error) {
+    f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0644)
+    if err != nil {
+        return nil, err
+    }
+
+    info, err := f.Stat()
+    if err != nil {
+        f.Close()
+        return nil, err
+    }
+
+    return &Log{
+        file:  f,
+        size:  info.Size(),
+        index: make(Index),
+    }, nil
+}
+
+func (l *Log) Append(flag byte, key string, value []byte) (int64, int, error) {
+	buf := encodeEntry(flag, key, value)
+	n, err := l.file.Write(buf)
+	if err != nil {
+		return 0, 0, err
+	}
+	offset := l.size
+	l.size += int64(n)
+	l.index.Put(key, offset)
+	return offset, n, nil
+}
+
+func (l *Log) Close() error {
+	return l.file.Close()
 }
