@@ -1,0 +1,11 @@
+# Database files
+*.log
+*.db
+
+# Go build artifacts
+*.exe
+*.out
+
+# IDE settings
+.vscode/
+.idea/

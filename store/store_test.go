@@ -1,6 +1,7 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -23,50 +24,217 @@ func TestAppendOffsets(t *testing.T) {
 	}
 }
 func TestAppendUpdatesIndex(t *testing.T) {
-    path := filepath.Join(t.TempDir(), "test.log")
+	path := filepath.Join(t.TempDir(), "test.log")
 
-    log, err := OpenLog(path)
-    if err != nil {
-        t.Fatal(err)
-    }
-    defer log.Close()
+	log, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
 
-    _, _, err = log.Append(flagSet, "name", []byte("Alex"))
-    if err != nil {
-        t.Fatal(err)
-    }
+	_, _, err = log.Append(flagSet, "name", []byte("Alex"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-    offset, exists := log.index.Get("name")
+	offset, exists := log.index.Get("name")
 
-    if !exists {
-        t.Fatal("name was not added to index")
-    }
+	if !exists {
+		t.Fatal("name was not added to index")
+	}
 
-    if offset != 0 {
-        t.Errorf("expected offset 0, got %d", offset)
-    }
+	if offset != 0 {
+		t.Errorf("expected offset 0, got %d", offset)
+	}
 }
 func TestSet(t *testing.T) {
-    path := filepath.Join(t.TempDir(), "test.log")
+	path := filepath.Join(t.TempDir(), "test.log")
 
-    db, err := Open(path)
-    if err != nil {
-        t.Fatal(err)
-    }
-    defer db.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 
-    err = db.Set("name", []byte("Alex"))
-    if err != nil {
-        t.Fatal(err)
-    }
+	err = db.Set("name", []byte("Alex"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-    offset, exists := db.log.index.Get("name")
+	offset, exists := db.log.index.Get("name")
 
-    if !exists {
-        t.Fatal("name was not added to index")
-    }
+	if !exists {
+		t.Fatal("name was not added to index")
+	}
 
-    if offset != 0 {
-        t.Errorf("expected offset 0, got %d", offset)
-    }
+	if offset != 0 {
+		t.Errorf("expected offset 0, got %d", offset)
+	}
+}
+func TestGet(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	err = db.Set("name", []byte("Alex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	value, err := db.Get("name")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(value) != "Alex" {
+		t.Errorf("expected Alex, got %s", value)
+	}
+}
+func TestDelete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	err = db.Set("name", []byte("Alex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = db.Delete("name")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = db.Get("name")
+
+	if err != ErrKeyNotFound {
+		t.Errorf("expected ErrKeyNotFound, got %v", err)
+	}
+}
+func TestRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Set("name", []byte("Alex")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Set("name", []byte("Jasmin")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	value, err := db.Get("name")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(value) != "Jasmin" {
+		t.Fatalf("expected Jasmin, got %s", value)
+	}
+}
+func TestRecoveryWithDelete(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Set("city", []byte("Agadir")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Delete("city"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	_, err = db.Get("city")
+	if err != ErrKeyNotFound {
+		t.Fatalf("expected ErrKeyNotFound after recovery, got %v", err)
+	}
+}
+func TestRecoveryFromIncompleteEntry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Set("city", []byte("Agadir")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Append an incomplete record to simulate an interrupted write.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A header claiming a key and value that were never fully written.
+	incomplete := encodeEntry(flagSet, "country", []byte("Morocco"))
+	if _, err := f.Write(incomplete[:12]); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen: recovery should discard the incomplete final record.
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	value, err := db.Get("city")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(value) != "Agadir" {
+		t.Fatalf("expected Agadir, got %s", value)
+	}
+
+	_, err = db.Get("country")
+	if err != ErrKeyNotFound {
+		t.Fatalf("expected ErrKeyNotFound, got %v", err)
+	}
 }
