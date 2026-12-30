@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -266,6 +267,74 @@ func TestSyncFailure(t *testing.T) {
 
 	err = db.Set("city", []byte("Agadir"))
 	if err == nil {
+		t.Fatal("expected subsequent write to be rejected")
+	}
+}
+func TestSuccessfulSync(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	syncCalls := 0
+
+	db.log.syncFile = func() error {
+		syncCalls++
+		return nil
+	}
+
+	if err := db.Set("name", []byte("Jasmin")); err != nil {
+		t.Fatal(err)
+	}
+
+	if syncCalls != 1 {
+		t.Fatalf("expected Sync to be called once, got %d", syncCalls)
+	}
+}
+
+func TestWriteFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	db.log.writeFile = func([]byte) (int, error) {
+		return 0, errors.New("simulated write failure")
+	}
+
+	if err := db.Set("name", []byte("Jasmin")); err == nil {
+		t.Fatal("expected write failure")
+	}
+
+	if err := db.Set("city", []byte("Agadir")); err == nil {
+		t.Fatal("expected subsequent write to be rejected")
+	}
+}
+
+func TestShortWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	db.log.writeFile = func(buf []byte) (int, error) {
+		return len(buf) - 1, nil
+	}
+
+	if err := db.Set("name", []byte("Jasmin")); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("expected io.ErrShortWrite, got %v", err)
+	}
+
+	if err := db.Set("city", []byte("Agadir")); err == nil {
 		t.Fatal("expected subsequent write to be rejected")
 	}
 }

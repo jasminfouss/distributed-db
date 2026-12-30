@@ -48,11 +48,12 @@ func decodeEntry(buf []byte) (byte, string, []byte, error) {
 type Index map[string]int64
 
 type Log struct {
-	file     *os.File
-	size     int64
-	index    Index
-	writeErr error
-	syncFile func() error
+	file      *os.File
+	size      int64
+	index     Index
+	writeErr  error
+	writeFile func([]byte) (int, error)
+	syncFile  func() error
 }
 
 func (idx Index) Put(key string, offset int64) {
@@ -77,10 +78,11 @@ func OpenLog(path string) (*Log, error) {
 	}
 
 	l := &Log{
-		file:     f,
-		size:     info.Size(),
-		index:    make(Index),
-		syncFile: f.Sync,
+		file:      f,
+		size:      info.Size(),
+		index:     make(Index),
+		writeFile: f.Write,
+		syncFile:  f.Sync,
 	}
 
 	if err := l.rebuildIndex(); err != nil {
@@ -100,7 +102,7 @@ func (l *Log) Append(flag byte, key string, value []byte) (int64, int, error) {
 	}
 	buf := encodeEntry(flag, key, value)
 	offset := l.size
-	n, err := l.file.Write(buf)
+	n, err := l.writeFile(buf)
 	l.size += int64(n)
 
 	if err != nil {
