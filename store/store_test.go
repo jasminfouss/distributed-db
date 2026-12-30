@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -185,6 +186,7 @@ func TestRecoveryWithDelete(t *testing.T) {
 		t.Fatalf("expected ErrKeyNotFound after recovery, got %v", err)
 	}
 }
+
 func TestRecoveryFromIncompleteEntry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.log")
 
@@ -201,13 +203,11 @@ func TestRecoveryFromIncompleteEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Append an incomplete record to simulate an interrupted write.
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// A header claiming a key and value that were never fully written.
 	incomplete := encodeEntry(flagSet, "country", []byte("Morocco"))
 	if _, err := f.Write(incomplete[:12]); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,6 @@ func TestRecoveryFromIncompleteEntry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reopen: recovery should discard the incomplete final record.
 	db, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -236,5 +235,37 @@ func TestRecoveryFromIncompleteEntry(t *testing.T) {
 	_, err = db.Get("country")
 	if err != ErrKeyNotFound {
 		t.Fatalf("expected ErrKeyNotFound, got %v", err)
+	}
+}
+func TestSyncFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "database.log")
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	db.log.syncFile = func() error {
+		return errors.New("simulated sync failure")
+	}
+
+	err = db.Set("name", []byte("Jasmin"))
+	if err == nil {
+		t.Fatal("expected sync failure")
+	}
+
+	value, err := db.Get("name")
+	if err != nil {
+		t.Fatalf("Get should still work: %v", err)
+	}
+
+	if string(value) != "Jasmin" {
+		t.Fatalf("expected Jasmin, got %s", value)
+	}
+
+	err = db.Set("city", []byte("Agadir"))
+	if err == nil {
+		t.Fatal("expected subsequent write to be rejected")
 	}
 }

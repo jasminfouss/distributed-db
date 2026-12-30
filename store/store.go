@@ -3,8 +3,8 @@ package store
 import (
 	"encoding/binary"
 	"errors"
-	"os"
 	"io"
+	"os"
 )
 
 var (
@@ -48,11 +48,11 @@ func decodeEntry(buf []byte) (byte, string, []byte, error) {
 type Index map[string]int64
 
 type Log struct {
-	file  *os.File
-	size  int64
-	index Index
+	file     *os.File
+	size     int64
+	index    Index
 	writeErr error
-
+	syncFile func() error
 }
 
 func (idx Index) Put(key string, offset int64) {
@@ -77,9 +77,10 @@ func OpenLog(path string) (*Log, error) {
 	}
 
 	l := &Log{
-		file:  f,
-		size:  info.Size(),
-		index: make(Index),
+		file:     f,
+		size:     info.Size(),
+		index:    make(Index),
+		syncFile: f.Sync,
 	}
 
 	if err := l.rebuildIndex(); err != nil {
@@ -91,42 +92,36 @@ func OpenLog(path string) (*Log, error) {
 }
 
 func (l *Log) Append(flag byte, key string, value []byte) (int64, int, error) {
-    if l.writeErr != nil {
-        return 0, 0, l.writeErr
-    }
+	if l.writeErr != nil {
+		return 0, 0, l.writeErr
+	}
+	if flag != flagSet && flag != flagTombstone {
+		return 0, 0, errCorruptEntry
+	}
+	buf := encodeEntry(flag, key, value)
+	offset := l.size
+	n, err := l.file.Write(buf)
+	l.size += int64(n)
 
-    buf := encodeEntry(flag, key, value)
-    offset := l.size
+	if err != nil {
+		l.writeErr = err
+		return 0, n, err
+	}
+	if n != len(buf) {
+		l.writeErr = io.ErrShortWrite
+		return 0, n, l.writeErr
+	}
+	if flag == flagSet {
+		l.index.Put(key, offset)
+	} else {
+		delete(l.index, key)
+	}
+	if err := l.syncFile(); err != nil {
+		l.writeErr = err
+		return offset, n, err
+	}
 
-    n, err := l.file.Write(buf)
-
-    l.size += int64(n)
-
-    if err != nil {
-        l.writeErr = err
-        return 0, n, err
-    }
-
-    if n != len(buf) {
-        l.writeErr = io.ErrShortWrite
-        return 0, n, l.writeErr
-    }
-
-    if flag == flagSet {
-        l.index.Put(key, offset)
-    } else if flag == flagTombstone {
-        delete(l.index, key)
-    } else {
-        l.writeErr = errCorruptEntry
-        return 0, 0, l.writeErr
-    }
-
-    if err := l.file.Sync(); err != nil {
-        l.writeErr = err
-        return offset, n, err
-    }
-
-    return offset, n, nil
+	return offset, n, nil
 }
 
 func (l *Log) Close() error {
